@@ -1,0 +1,37 @@
+[package]
+name = "tonearm"
+version = "0.10.0"
+edition = "2024"
+license = "MIT"
+description = "A customizable desktop player for Spotify Premium, playing through Spotify's own Soloist"
+
+[dependencies]
+rust-glass = { path = "vendor/rust-glass" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+# Windows' own TLS: no C compiler needed on the gnu toolchain
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+# YouTube and SoundCloud, in the web view Windows has
+wry = { version = "0.58", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_Dns", "Win32_NetworkManagement_IpHelper", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true

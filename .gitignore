@@ -1,0 +1,6 @@
+reference/
+target/
+/Tonearm/
+/upstream-tmp/
+/share/
+/.cargo/

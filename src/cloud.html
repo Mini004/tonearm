@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SoundCloud</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #000 } iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0 } #reader { left: -2000px; width: 400px; height: 300px }</style>
+<body></body>
+<script src="https://w.soundcloud.com/player/api.js" onerror="window.ipc.postMessage('{&quot;is&quot;:&quot;offline&quot;}')"></script>
+<script>
+// SoundCloud's own player twice: one plays, the other only reads lists. Tonearm calls load, play,
+// pause, seek and volume, and look for a list.
+const tell = (is, more) => window.ipc.postMessage(JSON.stringify({ is, ...more }));
+const address = path => /^\d+$/.test(path) ? 'https://api.soundcloud.com/tracks/' + path : 'https://soundcloud.com/' + path;
+const ask = (w, what) => new Promise((r, fail) => { w[what](r); setTimeout(fail, 5000); });
+const on = {};
+let player, loud = 50, wanted = false, heard = false, tries = 0, pausing, said = 0;
+
+// Opens an address in one of the two and waits until it is there.
+function open(id, path) {
+  const options = { visual: true, auto_play: false, show_teaser: false, hide_related: true };
+  return new Promise((done, fail) => {
+    on[id] = fail;
+    // Sometimes there is no answer at all.
+    setTimeout(fail, 10000);
+    if (window[id + 'Widget']) return window[id + 'Widget'].load(address(path), { ...options, callback: done });
+    const frame = document.createElement('iframe');
+    frame.id = id;
+    // Many songs are protected; the web view's own way of playing those needs the second.
+    frame.allow = 'autoplay; encrypted-media';
+    frame.src = 'https://w.soundcloud.com/player/?' + new URLSearchParams({ url: address(path), ...options });
+    document.body.append(frame);
+    const w = window[id + 'Widget'] = SC.Widget(frame), E = SC.Widget.Events;
+    w.bind(E.READY, () => done());
+    w.bind(E.ERROR, () => on[id]?.('error'));
+    if (id !== 'player') return;
+    player = w;
+    w.bind(E.PLAY, e => {
+      clearTimeout(pausing);
+      if (!wanted && !heard) return w.pause();
+      heard = wanted = true;
+      w.setVolume(loud);
+      tell('playing', { at: e.currentPosition / 1000 });
+      w.getDuration(d => tell('length', { is_long: d / 1000 }));
+    });
+    w.bind(E.PLAY_PROGRESS, e => { if (heard && Date.now() - said > 500) { said = Date.now(); tell('at', { at: e.currentPosition / 1000 }); } });
+    w.bind(E.PAUSE, e => { clearTimeout(pausing); if (heard) pausing = setTimeout(() => { wanted = false; tell('paused', { at: e.currentPosition / 1000 }); }, 250); });
+    w.bind(E.FINISH, () => { clearTimeout(pausing); if (heard) { heard = wanted = false; tell('ended'); } });
+  });
+}
+async function load(id) {
+  [wanted, heard, tries] = [true, false, 0];
+  clearTimeout(pausing);
+  try { await open('player', id); } catch { if (wanted) tell('failed', { code: 0 }); return; }
+  player.setVolume(loud);
+  if (wanted) player.play();
+}
+// It does not always begin by itself.
+setInterval(() => {
+  if (!player || !wanted || heard) return;
+  if (++tries > 14) { wanted = false; tell('failed', { code: 0 }); } else if (tries > 1) player.play();
+}, 700);
+const play = () => { wanted = true; tries = 0; player?.play(); };
+const pause = () => { wanted = false; player?.pause(); };
+const seek = s => player?.seekTo(s * 1000), volume = v => { loud = v; player?.setVolume(v); };
+
+const known = new Map();
+const short = s => ({ id: s.id, title: s.title, user: s.user?.username ?? '', art: s.artwork_url ?? s.user?.avatar_url ?? '', ms: s.full_duration ?? s.duration ?? 0, link: s.permalink_url ?? '' });
+let turn = 0, busy = Promise.resolve();
+// One list after the other. SoundCloud only names the first few songs; the rest are looked up one by one.
+function look(path) {
+  const mine = ++turn;
+  busy = busy.then(async () => {
+    if (mine !== turn) return tell('sounds', { list: path, sounds: null });
+    try {
+      await open('reader', path);
+      const ids = (await ask(readerWidget, 'getSounds')).map(s => { if (s.title) known.set(s.id, short(s)); return s.id; });
+      const report = done => tell('sounds', { list: path, sounds: ids.filter(i => known.has(i)).map(i => known.get(i)), done });
+      const missing = ids.filter(i => !known.has(i));
+      report(!missing.length);
+      for (const [n, id] of missing.entries()) {
+        if (mine !== turn) return tell('sounds', { list: path, sounds: null });
+        try {
+          await open('reader', String(id));
+          const s = await ask(readerWidget, 'getCurrentSound');
+          if (s?.title) known.set(id, short(s));
+        } catch {}
+        if (n % 6 === 5 || n === missing.length - 1) report(n === missing.length - 1);
+      }
+    } catch { tell('sounds', { list: path, sounds: [], done: true }); }
+  });
+}
+addEventListener('blur', () => setTimeout(() => {
+  if (document.activeElement?.tagName === 'IFRAME') { document.activeElement.blur(); tell('focus'); }
+}, 100));
+if (window.SC) tell('ready');
+</script>

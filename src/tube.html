@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YouTube</title>
+<style>html, body, iframe { margin: 0; width: 100%; height: 100%; border: 0; display: block; overflow: hidden; background: #000 }</style>
+<body></body>
+<script>
+// YouTube's own player, without its buttons. Tonearm calls load, mix, play, pause, seek and volume.
+const tell = (is, more) => window.ipc.postMessage(JSON.stringify({ is, ...more }));
+const at = () => ({ at: player.getCurrentTime() || 0 });
+let player, pausing, turn = 0;
+let wanted = true;
+const load = id => { turn++; wanted = true; player.loadVideoById(id); };
+const play = () => { wanted = true; player.playVideo(); }, pause = () => { wanted = false; player.pauseVideo(); };
+const seek = s => player.seekTo(s, true), volume = v => player.setVolume(v);
+
+function make(ready) {
+  player?.destroy();
+  document.body.innerHTML = '<div id="video"></div>';
+  player = new YT.Player('video', {
+    width: '100%', height: '100%',
+    playerVars: { controls: 0, disablekb: 1, fs: 0, rel: 0, playsinline: 1, origin: location.origin },
+    events: {
+      onReady: () => { tell('ready'); ready?.(); },
+      onError: e => tell('failed', { code: e.data }),
+      onStateChange: e => {
+        clearTimeout(pausing);
+        if (e.data === YT.PlayerState.PLAYING) tell('playing', at());
+        if (e.data === YT.PlayerState.ENDED) tell('ended');
+        // A jump also pauses for a moment.
+        if (e.data === YT.PlayerState.PAUSED) pausing = setTimeout(() => tell('paused', at()), 250);
+      },
+    },
+  });
+}
+// Plays this video and tells what YouTube puts in its mix. A player adds the mixes it has had to the
+// next one, so each gets a new player.
+async function mix(id) {
+  const mine = ++turn;
+  wanted = true;
+  await new Promise(make);
+  if (mine !== turn) return;
+  player.cuePlaylist({ list: 'RD' + id, listType: 'playlist' });
+  let ids = [];
+  for (let i = 0; i < 50 && mine === turn && !ids.length; i++) {
+    await new Promise(r => setTimeout(r, 100));
+    ids = player.getPlaylist() ?? [];
+  }
+  tell('mix', { id, ids });
+  // Only this video: what comes next is up to Tonearm.
+  if (mine === turn) wanted ? player.loadVideoById(id) : player.cueVideoById(id);
+}
+function onYouTubeIframeAPIReady() { make(); }
+setInterval(() => { if (player?.getPlayerState?.() === 1) tell('at', at()); }, 500);
+// A click on the video takes the keyboard, which belongs to Tonearm.
+addEventListener('blur', () => setTimeout(() => {
+  if (document.activeElement?.tagName === 'IFRAME') { document.activeElement.blur(); tell('focus'); }
+}, 100));
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="tell('offline')"></script>
